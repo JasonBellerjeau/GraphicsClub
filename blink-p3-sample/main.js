@@ -28,19 +28,33 @@ const ATTRIB = { position: 0, normal: 1, texCoord: 2 };
 const BACKGROUND_COLOR = [0.15, 0.15, 0.17, 1.0];
 const FALLBACK_COLOR = [1.0, 0.0, 1.0]; // magenta = "no texture coordinates"
 const FIELD_OF_VIEW = (45 * Math.PI) / 180;
-const LIGHTING = {
-  ambientColor: [0.12, 0.12, 0.12],
-  directionalDirection: [-0.45, 0.8, 0.55],
-  directionalColor: [0.72, 0.78, 0.95],
-  spotPosition: [2.5, 3.0, 2.5],
-  spotDirection: [-2.5, -3.0, -2.5],
-  spotColor: [1.0, 0.78, 0.58],
+const DEFAULT_LIGHTING = {
+  ambientColor: [1.0, 1.0, 1.0],
+  ambientIntensity: 0.12,
+  directional: {
+    enabled: true,
+    direction: [-0.45, 0.8, 0.55],
+    color: [0.72, 0.78, 0.95],
+    intensity: 1,
+  },
+  spot: {
+    enabled: true,
+    position: [2.5, 3.0, 2.5],
+    direction: [-2.5, -3.0, -2.5],
+    color: [1.0, 0.78, 0.58],
+    intensity: 1,
+  },
   spotAttenuation: [1.0, 0.09, 0.032],
   spotInnerCutoff: Math.cos((20 * Math.PI) / 180),
   spotOuterCutoff: Math.cos((30 * Math.PI) / 180),
+  materialDiffuse: [1.0, 1.0, 1.0],
   materialSpecular: [0.5, 0.5, 0.5],
+  materialSpecularStrength: 1,
   materialShininess: 32,
+  textureEnabled: true,
+  textureStrength: 1,
 };
+let level2Lighting = DEFAULT_LIGHTING;
 
 // A float has about 7 significant digits. If time grew forever, animations in
 // the shader would get choppy after a few hours, so we wrap it around instead.
@@ -91,9 +105,11 @@ async function main() {
     'uTexture', 'uHasTexture', 'uFallbackColor', 'uTime',
     'uLightingEnabled', 'uCameraPosition', 'uAmbientColor',
     'uDirectionalDirection', 'uDirectionalColor',
-    'uSpotPosition', 'uSpotDirection', 'uSpotColor', 'uSpotAttenuation',
+    'uDirectionalEnabled', 'uSpotPosition', 'uSpotDirection', 'uSpotColor',
+    'uSpotEnabled', 'uSpotAttenuation',
     'uSpotInnerCutoff', 'uSpotOuterCutoff',
-    'uMaterialSpecular', 'uMaterialShininess',
+    'uMaterialDiffuse', 'uMaterialSpecular', 'uMaterialShininess',
+    'uTextureEnabled', 'uTextureStrength',
   ]);
 
   camera = new OrbitCamera(canvas);
@@ -107,11 +123,19 @@ async function main() {
   // Step 3: hook up the page controls.
   const teapotTextureControl = document.getElementById('teapot-texture-control');
   const textureInput = document.getElementById('teapot-texture');
+  const level2Controls = document.getElementById('level2-controls');
+  level2Lighting = readLevel2LightingControls();
+  updateRangeOutputs(level2Controls);
   const updateTextureControlVisibility = () => {
     teapotTextureControl.hidden = modelSelect.value !== 'teapot' || currentLevel < 1;
+    level2Controls.hidden = currentLevel < 2;
   };
   updateTextureControlVisibility();
   document.addEventListener('projectlevelchange', updateTextureControlVisibility);
+  level2Controls.addEventListener('input', () => {
+    level2Lighting = readLevel2LightingControls();
+    updateRangeOutputs(level2Controls);
+  });
 
   modelSelect.addEventListener('change', () => {
     updateTextureControlVisibility();
@@ -222,6 +246,54 @@ function setStatus(text) {
   document.getElementById('status').textContent = text;
 }
 
+function readLevel2LightingControls() {
+  const value = (id) => Number(document.getElementById(id).value);
+  const vector = (prefix) => ['x', 'y', 'z'].map((axis) => value(`${prefix}-${axis}`));
+  const color = (id) => {
+    const hex = document.getElementById(id).value;
+    return [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  };
+
+  return {
+    ambientColor: color('ambient-color'),
+    ambientIntensity: value('ambient-intensity'),
+    directional: {
+      enabled: document.getElementById('directional-enabled').checked,
+      direction: vector('directional'),
+      color: color('directional-color'),
+      intensity: value('directional-intensity'),
+    },
+    spot: {
+      enabled: document.getElementById('spot-enabled').checked,
+      position: vector('spot-position'),
+      direction: vector('spot-direction'),
+      color: color('spot-color'),
+      intensity: value('spot-intensity'),
+    },
+    spotAttenuation: DEFAULT_LIGHTING.spotAttenuation,
+    spotInnerCutoff: DEFAULT_LIGHTING.spotInnerCutoff,
+    spotOuterCutoff: DEFAULT_LIGHTING.spotOuterCutoff,
+    materialDiffuse: color('material-diffuse'),
+    materialSpecular: color('material-specular'),
+    materialSpecularStrength: value('material-specular-strength'),
+    materialShininess: value('material-shininess'),
+    textureEnabled: document.getElementById('texture-enabled').checked,
+    textureStrength: value('texture-strength'),
+  };
+}
+
+function updateRangeOutputs(container) {
+  container.querySelectorAll('input[type="range"]').forEach((input) => {
+    const output = document.getElementById(input.dataset.output);
+    const precision = Number(input.step) < 1 ? 2 : 0;
+    output.textContent = Number(input.value).toFixed(precision);
+  });
+}
+
+function scaleColor(color, intensity) {
+  return color.map((component) => component * intensity);
+}
+
 // -----------------------------------------------------------------------------
 // Drawing
 // -----------------------------------------------------------------------------
@@ -253,19 +325,25 @@ function render(timeMs) {
   gl.uniform1f(uniforms.uTime, (timeMs / 1000) % TIME_WRAP_SECONDS);
 
   // Level 1 introduces lighting; later levels retain these cumulative features.
+  const lighting = currentLevel >= 2 ? level2Lighting : DEFAULT_LIGHTING;
   gl.uniform1i(uniforms.uLightingEnabled, currentLevel >= 1 ? 1 : 0);
   gl.uniform3fv(uniforms.uCameraPosition, camera.getPosition());
-  gl.uniform3fv(uniforms.uAmbientColor, LIGHTING.ambientColor);
-  gl.uniform3fv(uniforms.uDirectionalDirection, LIGHTING.directionalDirection);
-  gl.uniform3fv(uniforms.uDirectionalColor, LIGHTING.directionalColor);
-  gl.uniform3fv(uniforms.uSpotPosition, LIGHTING.spotPosition);
-  gl.uniform3fv(uniforms.uSpotDirection, LIGHTING.spotDirection);
-  gl.uniform3fv(uniforms.uSpotColor, LIGHTING.spotColor);
-  gl.uniform3fv(uniforms.uSpotAttenuation, LIGHTING.spotAttenuation);
-  gl.uniform1f(uniforms.uSpotInnerCutoff, LIGHTING.spotInnerCutoff);
-  gl.uniform1f(uniforms.uSpotOuterCutoff, LIGHTING.spotOuterCutoff);
-  gl.uniform3fv(uniforms.uMaterialSpecular, LIGHTING.materialSpecular);
-  gl.uniform1f(uniforms.uMaterialShininess, LIGHTING.materialShininess);
+  gl.uniform3fv(uniforms.uAmbientColor, scaleColor(lighting.ambientColor, lighting.ambientIntensity));
+  gl.uniform3fv(uniforms.uDirectionalDirection, lighting.directional.direction);
+  gl.uniform3fv(uniforms.uDirectionalColor, scaleColor(lighting.directional.color, lighting.directional.intensity));
+  gl.uniform1i(uniforms.uDirectionalEnabled, lighting.directional.enabled ? 1 : 0);
+  gl.uniform3fv(uniforms.uSpotPosition, lighting.spot.position);
+  gl.uniform3fv(uniforms.uSpotDirection, lighting.spot.direction);
+  gl.uniform3fv(uniforms.uSpotColor, scaleColor(lighting.spot.color, lighting.spot.intensity));
+  gl.uniform1i(uniforms.uSpotEnabled, lighting.spot.enabled ? 1 : 0);
+  gl.uniform3fv(uniforms.uSpotAttenuation, lighting.spotAttenuation);
+  gl.uniform1f(uniforms.uSpotInnerCutoff, lighting.spotInnerCutoff);
+  gl.uniform1f(uniforms.uSpotOuterCutoff, lighting.spotOuterCutoff);
+  gl.uniform3fv(uniforms.uMaterialDiffuse, lighting.materialDiffuse);
+  gl.uniform3fv(uniforms.uMaterialSpecular, scaleColor(lighting.materialSpecular, lighting.materialSpecularStrength));
+  gl.uniform1f(uniforms.uMaterialShininess, lighting.materialShininess);
+  gl.uniform1i(uniforms.uTextureEnabled, lighting.textureEnabled ? 1 : 0);
+  gl.uniform1f(uniforms.uTextureStrength, lighting.textureStrength);
 
   // --- Texture ---
   gl.activeTexture(gl.TEXTURE0);

@@ -1,8 +1,8 @@
 # Project 3 Starter: Textured Model Viewer
 
-This starter loads a textured triangle mesh from an OBJ file and draws it with WebGL2,
-with its texture and **no lighting**. You can orbit, pan and zoom with the mouse.
-You will build on it in Project 3.
+This starter loads a textured triangle mesh from an OBJ file and draws it with WebGL2.
+You can orbit, pan and zoom with the mouse, and use the level controls to explore
+Phong lighting and editable light, material, and texture settings.
 
 ## Running it
 
@@ -30,7 +30,9 @@ After editing a shader, reload the page. If changes don't show up, do a hard rel
 | Mouse wheel | Zoom |
 | R or **Reset view** | Back to the starting view |
 | Model dropdown | Switch between Spot and the teapot |
-| Teapot texture image | Choose a local image to use as the teapot's texture |
+| Teapot texture image (Level 1+) | Choose a local image to use as the teapot's texture |
+| Lighting/material controls (Level 2+) | Adjust light direction/position, enable lights, colors, intensities, material shininess, specular/diffuse colors, and texture blend |
+| Level buttons | Level 0 is unlit; Level 1 adds Phong lighting; Level 2 enables lighting, material, and texture controls |
 
 ## Files
 
@@ -38,7 +40,7 @@ After editing a shader, reload the page. If changes don't show up, do a hard rel
 |------|--------------|--------------|
 | `main.js` | **you** | Startup, loading (shows the async sequence), render loop |
 | `shaders/basic.vert` | **you** | Vertex shader: transforms vertices, passes data to the fragment shader |
-| `shaders/basic.frag` | **you** | Fragment shader: currently texture color only |
+| `shaders/basic.frag` | **you** | Fragment shader: texture sampling and Phong lighting |
 | `index.html` | **you** (controls) | Page layout, model dropdown, place for your UI |
 | `obj-loader.js` | provided | OBJ parser: triangulation, de-indexing, normals, centering |
 | `helpers.js` | provided | Shader, buffer and texture helpers; orbit camera |

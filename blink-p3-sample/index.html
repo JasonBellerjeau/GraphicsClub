@@ -20,12 +20,21 @@
     #viewer { position: relative; flex: 1; min-height: 0; }
     #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     #panel { position: absolute; top: 12px; left: 12px; padding: 10px 12px; min-width: 220px;
+             max-height: calc(100% - 24px); overflow-y: auto; box-sizing: border-box;
              background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
     #panel label { display: block; margin-bottom: 6px; }
     #panel [hidden] { display: none; }
     #panel .hint { margin-top: 8px; font-size: 12px; color: #bbb; }
     #panel .credits { margin-top: 6px; max-width: 260px; font-size: 11px; color: #999; }
     #panel .credits a { color: #9cf; }
+    #level2-controls { margin-top: 10px; }
+    #level2-controls fieldset { margin: 8px 0; border: 1px solid #666; border-radius: 4px; }
+    #level2-controls legend { color: #9cf; }
+    #level2-controls .vector-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    #level2-controls input[type="number"] { width: 100%; box-sizing: border-box; }
+    #level2-controls .range-control { display: flex; align-items: center; gap: 8px; }
+    #level2-controls .range-control input { flex: 1; min-width: 0; }
+    #level2-controls output { min-width: 3.5em; text-align: right; color: #bbb; }
     #status { margin-top: 6px; font-size: 12px; color: #9cf; }
     #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
              padding: 16px; background: #5a1d1d; border: 1px solid #c44; border-radius: 6px;
@@ -65,6 +74,81 @@
         <input id="teapot-texture" type="file" accept="image/*">
         <div id="teapot-texture-name" class="hint" aria-live="polite">Using default texture (bricks.png)</div>
       </div>
+      <section id="level2-controls" aria-label="Lighting, material, and texture controls" hidden>
+        <fieldset>
+          <legend>Directional light</legend>
+          <label><input id="directional-enabled" type="checkbox" checked> Enabled</label>
+          <span>Direction</span>
+          <div class="vector-inputs">
+            <label>X <input id="directional-x" type="number" min="-10" max="10" step="0.1" value="-0.45"></label>
+            <label>Y <input id="directional-y" type="number" min="-10" max="10" step="0.1" value="0.8"></label>
+            <label>Z <input id="directional-z" type="number" min="-10" max="10" step="0.1" value="0.55"></label>
+          </div>
+          <label>Color <input id="directional-color" type="color" value="#b8c7f2"></label>
+          <label>Intensity
+            <span class="range-control">
+              <input id="directional-intensity" type="range" min="0" max="2" step="0.01" value="1" data-output="directional-intensity-value">
+              <output id="directional-intensity-value" for="directional-intensity">1.00</output>
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Spot light</legend>
+          <label><input id="spot-enabled" type="checkbox" checked> Enabled</label>
+          <span>Position</span>
+          <div class="vector-inputs">
+            <label>X <input id="spot-position-x" type="number" min="-10" max="10" step="0.1" value="2.5"></label>
+            <label>Y <input id="spot-position-y" type="number" min="-10" max="10" step="0.1" value="3"></label>
+            <label>Z <input id="spot-position-z" type="number" min="-10" max="10" step="0.1" value="2.5"></label>
+          </div>
+          <span>Direction</span>
+          <div class="vector-inputs">
+            <label>X <input id="spot-direction-x" type="number" min="-10" max="10" step="0.1" value="-2.5"></label>
+            <label>Y <input id="spot-direction-y" type="number" min="-10" max="10" step="0.1" value="-3"></label>
+            <label>Z <input id="spot-direction-z" type="number" min="-10" max="10" step="0.1" value="-2.5"></label>
+          </div>
+          <label>Color <input id="spot-color" type="color" value="#ffc794"></label>
+          <label>Intensity
+            <span class="range-control">
+              <input id="spot-intensity" type="range" min="0" max="2" step="0.01" value="1" data-output="spot-intensity-value">
+              <output id="spot-intensity-value" for="spot-intensity">1.00</output>
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Material and texture</legend>
+          <label>Ambient color <input id="ambient-color" type="color" value="#ffffff"></label>
+          <label>Ambient intensity
+            <span class="range-control">
+              <input id="ambient-intensity" type="range" min="0" max="0.5" step="0.01" value="0.12" data-output="ambient-intensity-value">
+              <output id="ambient-intensity-value" for="ambient-intensity">0.12</output>
+            </span>
+          </label>
+          <label>Diffuse color <input id="material-diffuse" type="color" value="#ffffff"></label>
+          <label>Specular color <input id="material-specular" type="color" value="#808080"></label>
+          <label>Specular strength
+            <span class="range-control">
+              <input id="material-specular-strength" type="range" min="0" max="2" step="0.01" value="1" data-output="material-specular-strength-value">
+              <output id="material-specular-strength-value" for="material-specular-strength">1.00</output>
+            </span>
+          </label>
+          <label>Shininess
+            <span class="range-control">
+              <input id="material-shininess" type="range" min="1" max="128" step="1" value="32" data-output="material-shininess-value">
+              <output id="material-shininess-value" for="material-shininess">32</output>
+            </span>
+          </label>
+          <label><input id="texture-enabled" type="checkbox" checked> Use texture</label>
+          <label>Texture blend
+            <span class="range-control">
+              <input id="texture-strength" type="range" min="0" max="1" step="0.01" value="1" data-output="texture-strength-value">
+              <output id="texture-strength-value" for="texture-strength">1.00</output>
+            </span>
+          </label>
+        </fieldset>
+      </section>
       <button id="reset-view" type="button">Reset view</button>
       <div id="status"></div>
       <div class="hint">Drag: orbit · Shift/right-drag: pan · Wheel: zoom · R: reset</div>
@@ -76,7 +160,6 @@
         (Cem Yuksel); Martin Newell's 1975 Utah teapot.
       </div>
 
-      <!-- TODO (UI controls): add inputs for your light settings here. -->
     </div>
   </main>
 
