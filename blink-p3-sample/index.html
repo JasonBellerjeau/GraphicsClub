@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project 3: Graphics - BLINK</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #26262b;
+                 font: 14px/1.4 system-ui, sans-serif; color: #eee; }
+    body { display: flex; flex-direction: column; }
+    #project-header { padding: 14px 20px; background: #1b1b20; border-bottom: 1px solid #444; }
+    #project-header h1 { margin: 0; font-size: 22px; }
+    #project-header p { margin: 4px 0 0; color: #bbb; }
+    #project-levels { display: flex; align-items: center; gap: 8px; padding: 10px 20px;
+                      background: #222228; border-bottom: 1px solid #444; }
+    #project-levels button { padding: 6px 12px; color: #eee; background: #35353d;
+                             border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+    #project-levels button[aria-pressed="true"] { color: #17171b; background: #9cf; border-color: #9cf; }
+    #selected-level { margin-left: 8px; color: #bbb; }
+    #viewer { position: relative; flex: 1; min-height: 0; }
+    #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #panel { position: absolute; top: 12px; left: 12px; padding: 10px 12px; min-width: 220px;
+             background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
+    #panel label { display: block; margin-bottom: 6px; }
+    #panel [hidden] { display: none; }
+    #panel .hint { margin-top: 8px; font-size: 12px; color: #bbb; }
+    #panel .credits { margin-top: 6px; max-width: 260px; font-size: 11px; color: #999; }
+    #panel .credits a { color: #9cf; }
+    #status { margin-top: 6px; font-size: 12px; color: #9cf; }
+    #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
+             padding: 16px; background: #5a1d1d; border: 1px solid #c44; border-radius: 6px;
+             white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <header id="project-header">
+    <h1>Project 3: Graphics - BLINK</h1>
+    <p><strong>Name(s):</strong> Ryan Sippy</p>
+    <p><strong>About this project:</strong> This project is to create an artistic light + color + texture "show" for a 3D model </p>
+  </header>
+
+  <nav id="project-levels" aria-label="Project levels">
+    <strong>Levels:</strong>
+    <button type="button" data-level="0" aria-pressed="true">Level 0</button>
+    <button type="button" data-level="1" aria-pressed="false">Level 1</button>
+    <button type="button" data-level="2" aria-pressed="false">Level 2</button>
+    <button type="button" data-level="3" aria-pressed="false">Level 3</button>
+    <button type="button" data-level="4" aria-pressed="false">Level 4</button>
+    <span id="selected-level" aria-live="polite">Level 0 selected</span>
+  </nav>
+
+  <main id="viewer">
+    <canvas id="canvas"></canvas>
+
+    <div id="panel">
+      <label>
+        Model
+        <select id="model-select">
+          <option value="spot" selected>Spot the cow</option>
+          <option value="teapot">Utah teapot</option>
+        </select>
+      </label>
+      <div id="teapot-texture-control" hidden>
+        <label for="teapot-texture">Teapot texture image</label>
+        <input id="teapot-texture" type="file" accept="image/*">
+        <div id="teapot-texture-name" class="hint" aria-live="polite">Using default texture (bricks.png)</div>
+      </div>
+      <button id="reset-view" type="button">Reset view</button>
+      <div id="status"></div>
+      <div class="hint">Drag: orbit · Shift/right-drag: pan · Wheel: zoom · R: reset</div>
+      <div class="credits">
+        Spot: Keenan Crane, public domain
+        (<a href="https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/" target="_blank" rel="noopener">model repository</a>).<br>
+        Teapot and bricks: Univ. of Utah
+        <a href="https://graphics.cs.utah.edu/courses/cs4600/fall2026/?prj=4" target="_blank" rel="noopener">CS 4600</a>
+        (Cem Yuksel); Martin Newell's 1975 Utah teapot.
+      </div>
+
+      <!-- TODO (UI controls): add inputs for your light settings here. -->
+    </div>
+  </main>
+
+  <div id="error" hidden></div>
+
+  <script>
+    const levelButtons = document.querySelectorAll('#project-levels button');
+    const selectedLevel = document.getElementById('selected-level');
+    levelButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        const level = Number(button.dataset.level);
+        levelButtons.forEach((levelButton) => {
+          levelButton.setAttribute('aria-pressed', String(levelButton === button));
+        });
+        selectedLevel.textContent =
+          `Level ${level} selected${level >= 1 ? ' · Phong lighting' : ' · unlit'}`;
+        document.dispatchEvent(new CustomEvent('projectlevelchange', { detail: { level } }));
+      });
+    });
+  </script>
+
+  <!-- gl-matrix is a classic script: it runs first and creates the global `glMatrix`.
+       Module scripts (below) always run after classic scripts like this one. -->
+  <script src="lib/gl-matrix-min.js"></script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
