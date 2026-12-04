@@ -43,7 +43,7 @@ const urlOpts = new URLSearchParams(location.search);
 const ORT_URL = urlOpts.get('ort') ||
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
 const VOCAL_MODEL_URL = urlOpts.get('model') ||
-  'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals_fp16weights.onnx';
+  'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals.onnx';   // full-precision model: the fp16 one fails to load in browsers (no fp16 ConstantOfShape kernel)
 const VOCAL_FPS      = 60;   // vocal loudness is measured this many times per second
 const VOCAL_DB_FLOOR = -42;  // starting guess; each song's own vocals then set the range (setVocalRange)
 const VOCAL_DB_CEIL  = -16;
