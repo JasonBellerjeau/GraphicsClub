@@ -54,7 +54,6 @@
     #viz-hud { position: absolute; left: 14px; bottom: 14px; display: none; gap: 10px; align-items: center;
                flex-wrap: wrap; font-size: 13px; }
     #viz-hud span { opacity: 0.75; }
-    #viz-voc-status:empty { display: none; }
     #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
              padding: 16px; background: #5a1d1d; border: 1px solid #c44; border-radius: 6px;
              white-space: pre-wrap; font-family: ui-monospace, monospace; }
@@ -195,9 +194,6 @@
       <div id="viz-hud">
         <button id="viz-play" class="secondary" type="button">Pause</button>
         <label class="viz-btn secondary" for="viz-file">Load another song</label>
-        <button id="viz-voc" class="secondary" type="button"
-                title="Separates the vocals in your browser so the singing tuna follows only the voice">Split vocals</button>
-        <span id="viz-voc-status"></span>
         <span id="viz-track"></span>
       </div>
       <input id="viz-file" type="file" accept="audio/*" hidden>

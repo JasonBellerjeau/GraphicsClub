@@ -28,26 +28,8 @@ const TUNA_LEN    = 2.0 * TUNA_SCALE;
 const TUNA_JUMP   = TUNA_LEN * 0.5;   // highest jump: half a tuna's length
 const FLIP_AT     = 0.75;   // jumps at least this intense (0..1) add a full flip
 
-// Singing tuna (Tuna view): a big upright tuna in front whose mouth follows the vocals
-const SINGER_SCALE  = 3.0;  // 6 units long
-const SINGER_POS    = [0, 2.25, 2.9];  // center of the aquarium, in front of the school
-const SINGER_YAW    = 0;               // side-on, head to the right (lined up with the tank)
-// Aquarium around the singer: a plain box with no rotation, just big enough to fit it (half sizes)
-const TANK_HALF     = [3.35, 2.15, 1.2];
 const SCHOOL_PER_BAND = 10;            // Level 5: 10 tuna per band = 320
 const SCHOOL_DEPTH    = 10;            // the school fills x -12..12, z 0..-10
-const JAW_MAX       = 0.28; // how far the mouth opens (radians)
-// Vocal separation in the browser: Demucs (MIT license) running on onnxruntime-web.
-// Add ?ort=...&model=... to the page address to load them from somewhere else.
-const urlOpts = new URLSearchParams(location.search);
-const ORT_URL = urlOpts.get('ort') ||
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
-const VOCAL_MODEL_URL = urlOpts.get('model') ||
-  'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals.onnx';   // full-precision model: the fp16 one fails to load in browsers (no fp16 ConstantOfShape kernel)
-const VOCAL_FPS      = 60;   // vocal loudness is measured this many times per second
-const VOCAL_DB_FLOOR = -42;  // starting guess; each song's own vocals then set the range (setVocalRange)
-const VOCAL_DB_CEIL  = -16;
-
 let currentView = 'eq';     // 'eq', 'crowd' or 'tuna'
 const GRAVITY     = 30;     // pulls jumpers back down (units per second squared)
 const MIN_HZ      = 30;
@@ -75,9 +57,8 @@ if (gl && gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) < 64) {
 const vsSource = `
   attribute vec3 aPos;
   attribute vec3 aNormal;
-  attribute float aPart;        // tuna only: 0 body, 1 fin, 2 eye, 4 finlet, 6 lower jaw
+  attribute float aPart;        // tuna only: 0 body, 1 fin, 2 eye, 4 finlet
   uniform float uBend;          // tuna only: tail swing, -1..1 (0 for everything else)
-  uniform float uJaw;           // tuna only: how far the lower jaw is open (radians)
   uniform mat4 uProj;
   uniform mat4 uView;
   uniform mat4 uModel;
@@ -93,14 +74,6 @@ const vsSource = `
   void main() {
     vec3 p = aPos;
     vec3 n = aNormal;
-    // tuna: the lower jaw swings down around a hinge behind the mouth
-    if (aPart > 5.5) {
-      vec2 hinge = vec2(0.8, -0.02);
-      float c = cos(-uJaw), s = sin(-uJaw);
-      vec2 d = p.xy - hinge;
-      p.xy = hinge + vec2(c * d.x - s * d.y, s * d.x + c * d.y);
-      n.xy = vec2(c * n.x - s * n.y, s * n.x + c * n.y);
-    }
     // tuna: bend the back of the body sideways, strongest at the tail
     float tb = max(0.0, 0.05 - p.x);
     p.z += uBend * tb * tb * 1.1;
@@ -136,7 +109,6 @@ const fsSource = `
   uniform int uMode;              // 0 = chrome bar, 1 = floor, 2 = glowing, 3 = person, 4 = tuna
   uniform vec3 uEye;              // camera position, for highlights
   uniform vec3 uOrbColor;
-  uniform float uKey;             // tuna only: 1 adds a front light (for the singer)
   #define NUM_LIGHTS ${FIXTURE_COUNT}
   uniform vec3 uLightPos[NUM_LIGHTS];   // fixed mount positions
   uniform vec3 uLightDir[NUM_LIGHTS];   // where each spotlight is pointing (unit vector)
@@ -231,30 +203,11 @@ const fsSource = `
     float fade;
     float alpha = 1.0;
 
-    if (uMode == 5) {
-      // ---------- aquarium: see-through glass with a hint of water behind it ----------
-      if (!gl_FrontFacing) N = -N;
-      fade = 1.0;
-      float nv = abs(dot(N, V));
-      float fres = 0.04 + 0.96 * pow(1.0 - nv, 5.0);         // glass reflects more at glancing angles
-      vec3 R = reflect(-V, N);
-      c = vec3(0.05, 0.2, 0.26) * 0.5 + reflected(vWorld, R) * fres * 0.6;
-      for (int i = 0; i < NUM_LIGHTS; i++) {                   // sharp glints from the spotlights
-        vec3 toL = uLightPos[i] - vWorld;
-        float d2 = dot(toL, toL);
-        vec3 L = toL * inversesqrt(d2);
-        float att = 1.0 / (1.0 + 0.004 * d2);
-        float spot = smoothstep(0.974, 0.9925, dot(-L, uLightDir[i])) + 0.02;
-        c += uLightCol[i] * att * spot * ggx(N, V, L, 0.06) * 0.5;
-      }
-      alpha = 0.16 + 0.55 * fres;
-    } else if (uMode == 4) {
+    if (uMode == 4) {
       // ---------- tuna: physically based shading ----------
       // countershading like a real tuna: metallic back in the band color,
       // a shimmery side stripe and a mirror-silver belly, under a wet clear coat
       float part = floor(vPart + 0.5);
-      // the inside of the body only shows through an open mouth
-      bool inside = !gl_FrontFacing && (part == 0.0 || part == 6.0);
       if (!gl_FrontFacing) N = -N;                     // fins are seen from both sides
       fade = 1.0 - vAge;
       vec3 albedo; float metal; float rough;
@@ -297,11 +250,6 @@ const fsSource = `
       float Fc = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
       c += reflected(vWorld, R) * Fc * 0.35;                    // wet clear coat reflection
       c += albedo * uBeat * 0.1;
-      // front light for the singer, so it stands out from the crowd
-      vec3 Lk = normalize(uEye + vec3(0.0, 6.0, 0.0) - vWorld);
-      c += uKey * (albedo * (1.0 - metal) * max(dot(N, Lk), 0.0) * 0.5 + F0 * ggx(N, V, Lk, rough) * 1.2
-                   + 0.04 * ggx(N, V, Lk, 0.09) * 1.5);
-      if (inside) c = vec3(0.20, 0.025, 0.04) * (0.4 + 0.6 * uKey);   // dark red mouth
     } else if (uMode == 3) {
       // ---------- crowd: smooth satin placeholder in the band's color ----------
       vec3 albedo = uOrbColor;
@@ -368,8 +316,6 @@ const loc = {
   aNormal: gl.getAttribLocation(program, 'aNormal'),
   aPart:   gl.getAttribLocation(program, 'aPart'),
   uBend:   gl.getUniformLocation(program, 'uBend'),
-  uJaw:    gl.getUniformLocation(program, 'uJaw'),
-  uKey:    gl.getUniformLocation(program, 'uKey'),
   uProj:   gl.getUniformLocation(program, 'uProj'),
   uView:   gl.getUniformLocation(program, 'uView'),
   uModel:  gl.getUniformLocation(program, 'uModel'),
@@ -477,16 +423,10 @@ function buildTuna() {
     const l = Math.hypot(...n) || 1;
     return n.map(v => v / l);
   };
-  // the mouth line runs from the nose tip back to the jaw hinge; body triangles
-  // below it belong to the lower jaw (part 6), which can swing open
-  const mouthY = x => -0.02 + (x - 0.8) * 0.1;
   for (let i = 0; i < RINGS; i++) for (let j = 0; j < SEG; j++) {
     const q = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
-    // decide per patch (not per triangle) so the lip line comes out straight, not zigzag
     const corners = q.map(k => pt(...k));
-    const cx = corners.reduce((s, c) => s + c[0], 0) / 4, cy = corners.reduce((s, c) => s + c[1], 0) / 4;
-    const part = cx > 0.8 && cy < mouthY(cx) ? 6 : 0;
-    for (const k of [0, 1, 2, 0, 2, 3]) push(corners[k], nrm(...q[k]), part);
+    for (const k of [0, 1, 2, 0, 2, 3]) push(corners[k], nrm(...q[k]), 0);
   }
   for (let j = 0; j < SEG; j++) {       // cap the end of the tail stalk
     push([STALK - 0.01, 0, 0], [-1, 0, 0], 0); push(pt(RINGS, j + 1), [-1, 0, 0], 0); push(pt(RINGS, j), [-1, 0, 0], 0);
@@ -765,10 +705,6 @@ async function playArrayBuffer(arrayBuffer, label) {
   source.loop = true;
   source.connect(analyser);
   source.start();
-  songBuffer = buffer;
-  songStart = ctx.currentTime;
-  vocalEnv = null;                       // a new song needs its own vocal split
-  splitVocals();                         // separate its vocals in the background right away
   playing = true;
 
   msg.textContent = '';
@@ -1139,204 +1075,6 @@ function uploadLights() {
 }
 
 // ------------------------------------------------------------
-// Vocals: separation in the browser, and the singer's mouth
-// ------------------------------------------------------------
-let songBuffer = null;     // the decoded song, for separating the vocals
-let songStart = 0;         // audio clock time when the song started
-let vocalEnv = null;       // vocal loudness in dB, VOCAL_FPS values per second of song
-let mouth = 0;             // 0 closed .. 1 fully open
-const vocStatus = document.getElementById('viz-voc-status');
-const vocBtn = document.getElementById('viz-voc');
-
-// The separation runs in a background worker so the visuals keep moving.
-// It splits the song into 7.8 second pieces (what the model expects), runs each
-// through the model, blends the overlapping pieces back together, and returns
-// how loud the vocals are at every moment.
-const WORKER_SRC = `
-const N = 343980, OVERLAP = Math.floor(N / 4), STRIDE = N - OVERLAP, VOCALS = 3;
-self.onmessage = async (e) => {
-  const { ortUrl, model, left, right, fps } = e.data;
-  try {
-    const ort = await import(ortUrl);
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 8) : 1;
-    let session = null, used = '';
-    for (const ep of ('gpu' in navigator) ? ['webgpu', 'wasm'] : ['wasm']) {
-      try { session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: [ep] }); used = ep; break; }
-      catch (err) { postMessage({ type: 'log', text: ep + ' unavailable: ' + (err && err.message) }); }
-    }
-    if (!session) throw new Error('the model could not start on this device');
-    if (session.inputNames.length !== 1) throw new Error('unexpected model inputs: ' + session.inputNames.join(', '));
-    postMessage({ type: 'backend', ep: used, threads: ort.env.wasm.numThreads });
-    const inName = session.inputNames[0];
-    // run one chunk; if the GPU fails partway, switch to the CPU and keep going
-    const runChunk = async (buf) => {
-      const feeds = { [inName]: new ort.Tensor('float32', buf, [1, 2, N]) };
-      try {
-        return await session.run(feeds);
-      } catch (err) {
-        if (used !== 'webgpu') throw err;
-        postMessage({ type: 'log', text: 'GPU run failed, switching to CPU: ' + (err && err.message) });
-        session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] });
-        used = 'wasm';
-        postMessage({ type: 'backend', ep: used, threads: ort.env.wasm.numThreads });
-        return await session.run(feeds);
-      }
-    };
-    const total = left.length;
-    const outL = new Float32Array(total), outR = new Float32Array(total), wsum = new Float32Array(total);
-    const win = new Float32Array(N);         // fade in and out over the overlaps
-    for (let i = 0; i < N; i++) win[i] = Math.min(1, (i + 1) / OVERLAP, (N - i) / OVERLAP);
-    const chunks = Math.max(1, Math.ceil((total - OVERLAP) / STRIDE));
-    const buf = new Float32Array(2 * N);
-    for (let c = 0; c < chunks; c++) {
-      const start = c * STRIDE, len = Math.min(N, total - start);
-      buf.fill(0);
-      buf.set(left.subarray(start, start + len), 0);
-      buf.set(right.subarray(start, start + len), N);
-      const res = await runChunk(buf);
-      // the stems are the largest output (some exports add small extra outputs)
-      const out = Object.values(res).reduce((a, b) => (b.data.length > a.data.length ? b : a)).data;
-      const row = Math.min(VOCALS, out.length / (2 * N) - 1) * 2 * N;   // vocals are the 4th stem
-      for (let i = 0; i < len; i++) {
-        const w = win[i];
-        outL[start + i] += out[row + i] * w;
-        outR[start + i] += out[row + N + i] * w;
-        wsum[start + i] += w;
-      }
-      postMessage({ type: 'progress', done: c + 1, total: chunks });
-    }
-    // vocal loudness (dB) over time
-    const hop = 44100 / fps, frames = Math.ceil(total / hop), env = new Float32Array(frames), W = 2048;
-    for (let f = 0; f < frames; f++) {
-      const center = Math.floor(f * hop);
-      let sum = 0, n = 0;
-      for (let i = Math.max(0, center - W / 2); i < Math.min(total, center + W / 2); i++) {
-        const k = Math.max(wsum[i], 1e-8), v = (outL[i] + outR[i]) / (2 * k);
-        sum += v * v; n++;
-      }
-      env[f] = 10 * Math.log10(sum / Math.max(n, 1) + 1e-12);
-    }
-    postMessage({ type: 'done', env, ep: used }, [env.buffer]);
-  } catch (err) {
-    postMessage({ type: 'error', text: String((err && err.message) || err) });
-  }
-};`;
-
-// download the model once; the browser keeps a copy for next time when it can
-async function loadVocalModel() {
-  let cache = null;
-  try { cache = await caches.open('vocal-model-v1'); } catch (e) { /* not available, e.g. opened as a file */ }
-  const hit = cache && await cache.match(VOCAL_MODEL_URL);
-  if (hit) return hit.arrayBuffer();
-  const res = await fetch(VOCAL_MODEL_URL);
-  if (!res.ok) throw new Error('model download failed (' + res.status + ')');
-  const size = +res.headers.get('content-length') || 0;
-  const reader = res.body.getReader(), parts = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value); got += value.length;
-    vocStatus.textContent = 'Vocals: downloading model ' +
-      (size ? Math.round(got / size * 100) + '%' : Math.round(got / 1e6) + ' MB');
-  }
-  const bytes = new Uint8Array(got);
-  let o = 0;
-  for (const p of parts) { bytes.set(p, o); o += p.length; }
-  if (cache) { try { await cache.put(VOCAL_MODEL_URL, new Response(bytes.slice())); } catch (e) {} }
-  return bytes.buffer;
-}
-
-// The model is downloaded once per page visit and kept in memory (plus the browser cache when available)
-let modelPromise = null;
-function getVocalModel() {
-  if (!modelPromise) modelPromise = loadVocalModel().catch(err => { modelPromise = null; throw err; });
-  return modelPromise;
-}
-
-// Vocal loudness range for this song, set from its own vocals: quieter than vocalFloor
-// keeps the mouth shut, vocalCeil or louder opens it fully
-let vocalFloor = VOCAL_DB_FLOOR, vocalCeil = VOCAL_DB_CEIL;
-function setVocalRange(env) {
-  const sung = Array.from(env).filter(db => db > -80).sort((a, b) => a - b);
-  if (sung.length < 50) { vocalFloor = VOCAL_DB_FLOOR; vocalCeil = VOCAL_DB_CEIL; return; }
-  const at = q => sung[Math.min(sung.length - 1, Math.floor(q * sung.length))];
-  vocalCeil = at(0.97);
-  vocalFloor = Math.min(at(0.35), vocalCeil - 10);
-}
-
-// Runs automatically whenever a song starts (and from the Retry button if it failed).
-// Starting a new song cancels a split that is still running for the old one.
-let vocalJob = 0, vocalWorker = null;
-async function splitVocals() {
-  if (!songBuffer) return;
-  const job = ++vocalJob, forSong = songBuffer;
-  if (vocalWorker) { vocalWorker.terminate(); vocalWorker = null; }
-  vocalEnv = null;
-  vocBtn.hidden = true;
-  try {
-    vocStatus.textContent = 'Vocals: downloading model...';
-    const model = (await getVocalModel()).slice(0);       // a copy, since the worker takes ownership of it
-    if (job !== vocalJob) return;
-    // the model wants stereo at 44.1 kHz
-    vocStatus.textContent = 'Vocals: preparing audio...';
-    const off = new OfflineAudioContext(2, Math.ceil(forSong.duration * 44100), 44100);
-    const src = off.createBufferSource();
-    src.buffer = forSong; src.connect(off.destination); src.start();
-    const audio = await off.startRendering();
-    if (job !== vocalJob) return;
-    const left = audio.getChannelData(0).slice(), right = audio.getChannelData(audio.numberOfChannels > 1 ? 1 : 0).slice();
-    const worker = vocalWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
-    const env = await new Promise((resolve, reject) => {
-      let ep = '';
-      worker.onmessage = (e) => {
-        const m = e.data;
-        if (m.type === 'backend') ep = m.ep === 'webgpu' ? 'GPU' : 'CPU, ' + m.threads + ' thread' + (m.threads > 1 ? 's' : '');
-        if (m.type === 'progress') vocStatus.textContent = 'Vocals: separating ' + m.done + ' / ' + m.total + ' (' + ep + ')';
-        if (m.type === 'log') console.info('Vocal split:', m.text);
-        if (m.type === 'done') resolve(m.env);
-        if (m.type === 'error') reject(new Error(m.text));
-      };
-      worker.onerror = (e) => reject(new Error(e.message || 'the background worker could not start'));
-      worker.postMessage({ ortUrl: new URL(ORT_URL, location.href).href, model, left, right, fps: VOCAL_FPS },
-                         [model, left.buffer, right.buffer]);
-    });
-    worker.terminate();
-    if (vocalWorker === worker) vocalWorker = null;
-    if (job !== vocalJob || songBuffer !== forSong) return;   // a newer song took over
-    setVocalRange(env);
-    vocalEnv = env;
-    vocStatus.textContent = 'Vocals ready';
-  } catch (err) {
-    if (job !== vocalJob) return;
-    console.error('Vocal split failed:', err);
-    vocStatus.textContent = 'Vocal split failed: ' + err.message;
-    vocBtn.hidden = false;                                    // offer a retry
-  }
-}
-vocBtn.addEventListener('click', (e) => { e.target.blur(); splitVocals(); });
-
-// bands that cover the singing range, used as a rough stand-in until the vocals are separated
-const VOICE_BANDS = [];
-for (let i = 0; i < BANDS; i++) {
-  const center = MIN_HZ * Math.pow(MAX_HZ / MIN_HZ, (i + 0.5) / BANDS);
-  if (center >= 250 && center <= 3000) VOICE_BANDS.push(i);
-}
-
-// how open the mouth should be right now (0..1)
-function vocalTarget() {
-  if (!playing) return 0;
-  if (vocalEnv && ctx && songBuffer) {
-    const pos = (ctx.currentTime - songStart) % songBuffer.duration;
-    const db = vocalEnv[Math.min(vocalEnv.length - 1, Math.max(0, Math.floor(pos * VOCAL_FPS)))];
-    return Math.min(Math.max((db - vocalFloor) / (vocalCeil - vocalFloor), 0), 1);
-  }
-  let sum = 0;
-  for (const i of VOICE_BANDS) sum += levels[i];
-  return Math.min(Math.max((sum / VOICE_BANDS.length - 0.45) / 0.35, 0), 1);
-}
-
-// ------------------------------------------------------------
 // EQ bars view: the spectrum scrolls back through these rows
 // ------------------------------------------------------------
 const eqHistory = Array.from({ length: EQ_ROWS }, () => new Float32Array(BANDS));
@@ -1381,8 +1119,6 @@ function frame(now) {
   }
 
   updateCrowd(dt);
-  const mTarget = vocalTarget();
-  mouth += (mTarget - mouth) * (1 - Math.exp(-dt * (mTarget > mouth ? 30 : 14)));   // opens fast, closes a bit slower
   if (now - lastShift > ROW_SHIFT_MS) {         // EQ history scrolls back one row
     eqHistory.unshift(eqHistory.pop());
     lastShift = now;
@@ -1460,45 +1196,7 @@ function frame(now) {
       gl.uniformMatrix4fv(loc.uModel, false, tunaMatrix(p));
       gl.drawArrays(gl.TRIANGLES, 0, TUNA_VERTS);
     }
-    // the singer: a big upright tuna in an aquarium in front of the school,
-    // mouth following the vocals
-    gl.uniform1f(loc.uAge, 0);
-    gl.uniform1f(loc.uKey, 1);
-    gl.uniform1f(loc.uJaw, mouth * JAW_MAX);
-    gl.uniform3f(loc.uOrbColor, 0.12, 0.24, 0.62);               // classic deep blue tuna back
-    gl.uniform1f(loc.uBend, Math.sin(t * 3.2) * 0.12 + mouth * 0.08 * Math.sin(t * 11));   // gentle tail sway, fits the tank
-    const bob = Math.sin(t * 1.3) * 0.12;
-    gl.uniformMatrix4fv(loc.uModel, false,
-      m4mul(m4translate(SINGER_POS[0], SINGER_POS[1] + bob, SINGER_POS[2]),
-      m4mul(m4rotY(SINGER_YAW), m4mul(m4rotZ(0.08 + mouth * 0.05 + Math.sin(t * 0.9) * 0.03), m4scale(SINGER_SCALE)))));   // nose tilted up a little
-    gl.drawArrays(gl.TRIANGLES, 0, TUNA_VERTS);
-    gl.uniform1f(loc.uKey, 0);
-    gl.uniform1f(loc.uJaw, 0);
-    gl.uniform1f(loc.uBend, 0);
     bindCube();
-
-    // the aquarium: black trim on the edges, then see-through glass walls
-    const [hx, hy, hz] = TANK_HALF, rim = 0.07;
-    const tankAt = m4translate(SINGER_POS[0], SINGER_POS[1], SINGER_POS[2]);   // no rotation: sits square on the floor
-    const edge = (x, y, z, sx, sy, sz) => {
-      gl.uniformMatrix4fv(loc.uModel, false, m4mul(tankAt, m4mul(m4translate(x, y, z), m4scale3(sx, sy, sz))));
-      gl.drawArrays(gl.TRIANGLES, 0, 36);
-    };
-    gl.uniform1i(loc.uMode, 2);                    // flat color
-    gl.uniform3f(loc.uOrbColor, 0.05, 0.05, 0.06);  // black trim
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) edge(sx * hx, 0, sz * hz, rim, 2 * hy + rim, rim);   // corners
-    for (const sy of [-1, 1]) {
-      for (const sz of [-1, 1]) edge(0, sy * hy, sz * hz, 2 * hx + rim, rim, rim);                         // long edges
-      for (const sx of [-1, 1]) edge(sx * hx, sy * hy, 0, rim, rim, 2 * hz + rim);                         // short edges
-    }
-    gl.uniform1i(loc.uMode, 5);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);                    // the glass does not hide what is behind it
-    gl.uniformMatrix4fv(loc.uModel, false, m4mul(tankAt, m4scale3(2 * hx, 2 * hy, 2 * hz)));
-    gl.drawArrays(gl.TRIANGLES, 0, 36);
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
   }
 
   // the light fixtures: small glowing cubes at the fixed mounts
