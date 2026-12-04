@@ -45,8 +45,8 @@ const ORT_URL = urlOpts.get('ort') ||
 const VOCAL_MODEL_URL = urlOpts.get('model') ||
   'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals_fp16weights.onnx';
 const VOCAL_FPS      = 60;   // vocal loudness is measured this many times per second
-const VOCAL_DB_FLOOR = -42;  // vocals quieter than this (dB) = mouth closed
-const VOCAL_DB_CEIL  = -16;  // vocals this loud or louder = mouth fully open
+const VOCAL_DB_FLOOR = -42;  // starting guess; each song's own vocals then set the range (setVocalRange)
+const VOCAL_DB_CEIL  = -16;
 
 let currentView = 'eq';     // 'eq', 'crowd' or 'tuna'
 const GRAVITY     = 30;     // pulls jumpers back down (units per second squared)
@@ -768,7 +768,7 @@ async function playArrayBuffer(arrayBuffer, label) {
   songBuffer = buffer;
   songStart = ctx.currentTime;
   vocalEnv = null;                       // a new song needs its own vocal split
-  vocStatus.textContent = '';
+  splitVocals();                         // separate its vocals in the background right away
   playing = true;
 
   msg.textContent = '';
@@ -1144,7 +1144,6 @@ function uploadLights() {
 let songBuffer = null;     // the decoded song, for separating the vocals
 let songStart = 0;         // audio clock time when the song started
 let vocalEnv = null;       // vocal loudness in dB, VOCAL_FPS values per second of song
-let vocalBusy = false;
 let mouth = 0;             // 0 closed .. 1 fully open
 const vocStatus = document.getElementById('viz-voc-status');
 const vocBtn = document.getElementById('viz-voc');
@@ -1166,8 +1165,23 @@ self.onmessage = async (e) => {
       catch (err) { postMessage({ type: 'log', text: ep + ' unavailable: ' + (err && err.message) }); }
     }
     if (!session) throw new Error('the model could not start on this device');
+    if (session.inputNames.length !== 1) throw new Error('unexpected model inputs: ' + session.inputNames.join(', '));
     postMessage({ type: 'backend', ep: used, threads: ort.env.wasm.numThreads });
-    const inName = session.inputNames[0], outName = session.outputNames[0];
+    const inName = session.inputNames[0];
+    // run one chunk; if the GPU fails partway, switch to the CPU and keep going
+    const runChunk = async (buf) => {
+      const feeds = { [inName]: new ort.Tensor('float32', buf, [1, 2, N]) };
+      try {
+        return await session.run(feeds);
+      } catch (err) {
+        if (used !== 'webgpu') throw err;
+        postMessage({ type: 'log', text: 'GPU run failed, switching to CPU: ' + (err && err.message) });
+        session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] });
+        used = 'wasm';
+        postMessage({ type: 'backend', ep: used, threads: ort.env.wasm.numThreads });
+        return await session.run(feeds);
+      }
+    };
     const total = left.length;
     const outL = new Float32Array(total), outR = new Float32Array(total), wsum = new Float32Array(total);
     const win = new Float32Array(N);         // fade in and out over the overlaps
@@ -1179,8 +1193,9 @@ self.onmessage = async (e) => {
       buf.fill(0);
       buf.set(left.subarray(start, start + len), 0);
       buf.set(right.subarray(start, start + len), N);
-      const res = await session.run({ [inName]: new ort.Tensor('float32', buf, [1, 2, N]) });
-      const out = res[outName].data;
+      const res = await runChunk(buf);
+      // the stems are the largest output (some exports add small extra outputs)
+      const out = Object.values(res).reduce((a, b) => (b.data.length > a.data.length ? b : a)).data;
       const row = Math.min(VOCALS, out.length / (2 * N) - 1) * 2 * N;   // vocals are the 4th stem
       for (let i = 0; i < len; i++) {
         const w = win[i];
@@ -1222,7 +1237,7 @@ async function loadVocalModel() {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    vocStatus.textContent = 'Downloading vocal model ' +
+    vocStatus.textContent = 'Vocals: downloading model ' +
       (size ? Math.round(got / size * 100) + '%' : Math.round(got / 1e6) + ' MB');
   }
   const bytes = new Uint8Array(got);
@@ -1232,46 +1247,71 @@ async function loadVocalModel() {
   return bytes.buffer;
 }
 
+// The model is downloaded once per page visit and kept in memory (plus the browser cache when available)
+let modelPromise = null;
+function getVocalModel() {
+  if (!modelPromise) modelPromise = loadVocalModel().catch(err => { modelPromise = null; throw err; });
+  return modelPromise;
+}
+
+// Vocal loudness range for this song, set from its own vocals: quieter than vocalFloor
+// keeps the mouth shut, vocalCeil or louder opens it fully
+let vocalFloor = VOCAL_DB_FLOOR, vocalCeil = VOCAL_DB_CEIL;
+function setVocalRange(env) {
+  const sung = Array.from(env).filter(db => db > -80).sort((a, b) => a - b);
+  if (sung.length < 50) { vocalFloor = VOCAL_DB_FLOOR; vocalCeil = VOCAL_DB_CEIL; return; }
+  const at = q => sung[Math.min(sung.length - 1, Math.floor(q * sung.length))];
+  vocalCeil = at(0.97);
+  vocalFloor = Math.min(at(0.35), vocalCeil - 10);
+}
+
+// Runs automatically whenever a song starts (and from the Retry button if it failed).
+// Starting a new song cancels a split that is still running for the old one.
+let vocalJob = 0, vocalWorker = null;
 async function splitVocals() {
-  if (vocalBusy) return;
-  if (!songBuffer) { vocStatus.textContent = 'Start a song first'; return; }
-  vocalBusy = true; vocBtn.disabled = true;
-  const forSong = songBuffer;
+  if (!songBuffer) return;
+  const job = ++vocalJob, forSong = songBuffer;
+  if (vocalWorker) { vocalWorker.terminate(); vocalWorker = null; }
+  vocalEnv = null;
+  vocBtn.hidden = true;
   try {
-    vocStatus.textContent = 'Downloading vocal model...';
-    const model = await loadVocalModel();
+    vocStatus.textContent = 'Vocals: downloading model...';
+    const model = (await getVocalModel()).slice(0);       // a copy, since the worker takes ownership of it
+    if (job !== vocalJob) return;
     // the model wants stereo at 44.1 kHz
-    vocStatus.textContent = 'Preparing audio...';
+    vocStatus.textContent = 'Vocals: preparing audio...';
     const off = new OfflineAudioContext(2, Math.ceil(forSong.duration * 44100), 44100);
     const src = off.createBufferSource();
     src.buffer = forSong; src.connect(off.destination); src.start();
     const audio = await off.startRendering();
+    if (job !== vocalJob) return;
     const left = audio.getChannelData(0).slice(), right = audio.getChannelData(audio.numberOfChannels > 1 ? 1 : 0).slice();
-    const worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+    const worker = vocalWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
     const env = await new Promise((resolve, reject) => {
       let ep = '';
       worker.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'backend') ep = m.ep === 'webgpu' ? 'GPU' : 'CPU, ' + m.threads + ' thread' + (m.threads > 1 ? 's' : '');
-        if (m.type === 'progress') vocStatus.textContent = 'Separating vocals ' + m.done + ' / ' + m.total + ' (' + ep + ')';
+        if (m.type === 'progress') vocStatus.textContent = 'Vocals: separating ' + m.done + ' / ' + m.total + ' (' + ep + ')';
         if (m.type === 'log') console.info('Vocal split:', m.text);
         if (m.type === 'done') resolve(m.env);
         if (m.type === 'error') reject(new Error(m.text));
       };
-      worker.onerror = (e) => reject(new Error(e.message || 'worker failed to start'));
+      worker.onerror = (e) => reject(new Error(e.message || 'the background worker could not start'));
       worker.postMessage({ ortUrl: new URL(ORT_URL, location.href).href, model, left, right, fps: VOCAL_FPS },
                          [model, left.buffer, right.buffer]);
     });
     worker.terminate();
-    if (songBuffer === forSong) {          // ignore the result if the song changed meanwhile
-      vocalEnv = env;
-      vocStatus.textContent = 'Vocals ready';
-    }
+    if (vocalWorker === worker) vocalWorker = null;
+    if (job !== vocalJob || songBuffer !== forSong) return;   // a newer song took over
+    setVocalRange(env);
+    vocalEnv = env;
+    vocStatus.textContent = 'Vocals ready';
   } catch (err) {
-    console.error(err);
+    if (job !== vocalJob) return;
+    console.error('Vocal split failed:', err);
     vocStatus.textContent = 'Vocal split failed: ' + err.message;
-  } finally {
-    vocalBusy = false; vocBtn.disabled = false;
+    vocBtn.hidden = false;                                    // offer a retry
   }
 }
 vocBtn.addEventListener('click', (e) => { e.target.blur(); splitVocals(); });
@@ -1289,7 +1329,7 @@ function vocalTarget() {
   if (vocalEnv && ctx && songBuffer) {
     const pos = (ctx.currentTime - songStart) % songBuffer.duration;
     const db = vocalEnv[Math.min(vocalEnv.length - 1, Math.max(0, Math.floor(pos * VOCAL_FPS)))];
-    return Math.min(Math.max((db - VOCAL_DB_FLOOR) / (VOCAL_DB_CEIL - VOCAL_DB_FLOOR), 0), 1);
+    return Math.min(Math.max((db - vocalFloor) / (vocalCeil - vocalFloor), 0), 1);
   }
   let sum = 0;
   for (const i of VOICE_BANDS) sum += levels[i];
@@ -1569,8 +1609,6 @@ let pausedByLevel = false;
 
 function setView(v) {
   currentView = v;
-  vocBtn.style.display = v === 'tuna' ? '' : 'none';                             // the singer is in the tuna view
-  vocStatus.style.visibility = v === 'tuna' ? 'visible' : 'hidden';
 }
 
 function setLevel(level) {
