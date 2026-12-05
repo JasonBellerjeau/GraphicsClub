@@ -19,6 +19,7 @@ const { mat3, mat4 } = glMatrix;
 // Each entry in the model dropdown (index.html) must have a matching key here.
 const MODELS = {
   spot:   { obj: 'models/spot.obj',   texture: 'models/spot_texture.png' },
+  teapot: { obj: 'models/teapot.obj', texture: 'models/bricks.png' },
   tuna:   { obj: 'models/tuna.obj',   texture: 'models/tuna_texture.png' }
 };
 
@@ -69,7 +70,7 @@ let uniforms;        // uniform locations, by name
 let camera;          // OrbitCamera from helpers.js
 let currentModel = null; // what render() draws: { name, vao, indexCount, texture, hasUVs, buffers }
 let latestLoadId = 0;    // see loadModel()
-let customTunaImage = null;
+const customModelImages = {};
 let customTextureLoadId = 0;
 const selectedLevelButton = document.querySelector('#project-levels button[aria-pressed="true"]');
 let currentLevel = selectedLevelButton ? Number(selectedLevelButton.dataset.level) : 0;
@@ -121,13 +122,17 @@ async function main() {
   await loadModel(modelSelect.value);
 
   // Step 3: hook up the page controls.
-  const tunaTextureControl = document.getElementById('tuna-texture-control');
-  const textureInput = document.getElementById('tuna-texture');
+  const modelTextureControl = document.getElementById('model-texture-control');
+  const textureInput = document.getElementById('model-texture');
   const level2Controls = document.getElementById('level2-controls');
   level2Lighting = readLevel2LightingControls();
   updateRangeOutputs(level2Controls);
   const updateTextureControlVisibility = () => {
-    tunaTextureControl.hidden = modelSelect.value !== 'tuna' || currentLevel < 1;
+    modelTextureControl.hidden = !['tuna', 'teapot'].includes(modelSelect.value) || currentLevel < 1;
+    document.getElementById('model-texture-label').textContent = `${modelSelect.options[modelSelect.selectedIndex].text} texture image`;
+    document.getElementById('model-texture-name').textContent = customModelImages[modelSelect.value]
+      ? `Selected: ${customModelImages[modelSelect.value].name}`
+      : `Using default texture (${MODELS[modelSelect.value].texture.split('/').pop()})`;
     level2Controls.hidden = currentLevel < 2;
   };
   updateTextureControlVisibility();
@@ -145,7 +150,7 @@ async function main() {
     const file = textureInput.files[0];
     textureInput.value = '';
     if (!file) return;
-    setTunaTexture(file).catch(showError);
+    setModelTexture(modelSelect.value, file).catch(showError);
   });
   document.getElementById('reset-view').addEventListener('click', () => camera.reset());
 
@@ -175,7 +180,7 @@ async function loadModel(name) {
   if (loadId !== latestLoadId) return; // a newer loadModel() call took over
 
   const mesh = parseOBJ(objText);
-  const textureImage = name === 'tuna' && customTunaImage ? customTunaImage : image;
+  const textureImage = customModelImages[name]?.image || image;
   const newModel = uploadModel(mesh, textureImage, name);
 
   // Swap in the new model only now that it is complete. Until this line,
@@ -213,7 +218,7 @@ function uploadModel(mesh, image, name) {
   };
 }
 
-async function setTunaTexture(file) {
+async function setModelTexture(name, file) {
   const loadId = ++customTextureLoadId;
   const imageUrl = URL.createObjectURL(file);
   let image;
@@ -224,15 +229,15 @@ async function setTunaTexture(file) {
   }
   if (loadId !== customTextureLoadId) return;
 
-  customTunaImage = image;
-  document.getElementById('tuna-texture-name').textContent = `Selected: ${file.name}`;
-  if (currentModel && currentModel.name === 'tuna') {
+  customModelImages[name] = { image, name: file.name };
+  document.getElementById('model-texture-name').textContent = `Selected: ${file.name}`;
+  if (currentModel && currentModel.name === name) {
     const texture = createTexture(gl, image);
     if (!texture) throw new Error('Could not create a WebGL texture from the selected image.');
     gl.deleteTexture(currentModel.texture);
     currentModel.texture = texture;
   }
-  setStatus(`Tuna texture updated: ${file.name}`);
+  setStatus(`${name} texture updated: ${file.name}`);
 }
 
 /** Free the GPU memory of a model we no longer draw. */

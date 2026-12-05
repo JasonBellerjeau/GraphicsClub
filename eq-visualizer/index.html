@@ -64,6 +64,7 @@
     <h1>Project 3: Graphics - BLINK</h1>
     <p><strong>Name(s):</strong> Ryan Sippy and Jason Bellerjeau</p>
     <p><strong>About this project:</strong> This project is to create an artistic light + color + texture "show" for a 3D model </p>
+    <p><strong>How to interact:</strong> Choose a level above. Levels 0–2 let you select a model, drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom; Level 2 adds lighting and material controls. Levels 3–5 show music visualizations: click Start or choose an audio file, then use Pause or Space to toggle playback.</p>
   </header>
 
   <nav id="project-levels" aria-label="Project levels">
@@ -85,13 +86,14 @@
         Model
         <select id="model-select">
           <option value="spot" selected>Spot the cow</option>
+          <option value="teapot">Utah teapot</option>
           <option value="tuna">Tuna</option>
         </select>
       </label>
-      <div id="tuna-texture-control" hidden>
-        <label for="tuna-texture">Tuna texture image</label>
-        <input id="tuna-texture" type="file" accept="image/*">
-        <div id="tuna-texture-name" class="hint" aria-live="polite">Using default texture (tuna_texture.png)</div>
+      <div id="model-texture-control" hidden>
+        <label id="model-texture-label" for="model-texture">Model texture image</label>
+        <input id="model-texture" type="file" accept="image/*">
+        <div id="model-texture-name" class="hint" aria-live="polite"></div>
       </div>
       <section id="level2-controls" aria-label="Lighting, material, and texture controls" hidden>
         <fieldset>
@@ -174,6 +176,7 @@
       <div class="credits">
         Spot: Keenan Crane, public domain
         (<a href="https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/" target="_blank" rel="noopener">model repository</a>).<br>
+        Teapot and bricks: Univ. of Utah CS 4600 (Cem Yuksel); Martin Newell's 1975 Utah teapot.<br>
         Tuna model and texture: made for this project.
       </div>
 
