@@ -2,8 +2,9 @@
 # By Ryan Sippy & Jason Bellerjeau
 
 ## Project Overview
-INSERT LINK TO PROJECT HERE
-INSERT LINK TO GITHUB REPO HERE
+You can find the project [Here](https://jasonbellerjeau.github.io/GraphicsClub/eq-visualizer/).
+
+You can find our source code [Here](https://github.com/JasonBellerjeau/GraphicsClub).
 
 The goal of this project was to create a light + color + texture "show".  To do this, we chose to create a music visualizer that would react to the music being played.  We also added a model viewer for the first two levels of the project.  The model viewer allows the user to view different models and textures with the different levels of lighting, material, and texture controls.  The music visualizer allows the user to see the music being played in a visual way, with different levels showing different visualizations of the music.
 
