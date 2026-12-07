@@ -22,4 +22,4 @@ Most of the lighting, material, and texture controls were implemented using GLSL
 For the future, we would like to add more models and textures to the model viewer, as well as more visualizations to the music visualizer.  We would also like to add more controls for the user to customize the visualizations, such as changing the colors and shapes of the visualizations.  Additionally, we would like to add more interactivity to the project, such as allowing the user to control the camera and lighting in the model viewer, and allowing the user to control the visualizations in the music visualizer.
 
 ## Demo Video
-INSERT DEMO VIDEO LINK HERE
+[Demo Video](https://youtu.be/Qb-J7ccpxio)
