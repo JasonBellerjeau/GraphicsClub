@@ -1,5 +1,7 @@
 Project 3: Graphics - BLINK
 
+Our documentation can be found [here](./Documentation.md)
+
 Levels 0 to 2 are a textured model viewer: it loads a triangle mesh from an OBJ file and draws it with WebGL2. You can orbit, pan and zoom with the mouse, and use the level controls to explore Phong lighting and editable light, material, and texture settings.
 
 Levels 3 to 5: music visualizer
